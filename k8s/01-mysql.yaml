@@ -1,0 +1,82 @@
+# MySQL: a StatefulSet with one replica and its own EBS-backed volume.
+# A database keeps state on disk, so it is not scaled horizontally here.
+
+# Headless Service: gives the pod the stable DNS name "mysql" inside the namespace.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+  namespace: video-app
+spec:
+  clusterIP: None
+  selector:
+    app: mysql
+  ports:
+    - port: 3306
+      targetPort: 3306
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mysql
+  namespace: video-app
+spec:
+  serviceName: mysql
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mysql
+  template:
+    metadata:
+      labels:
+        app: mysql
+    spec:
+      containers:
+        - name: mysql
+          image: mysql:8.4
+          ports:
+            - containerPort: 3306
+          env:
+            - name: MYSQL_DATABASE
+              value: videodb
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                {
+                  secretKeyRef: { name: app-secrets, key: MYSQL_ROOT_PASSWORD },
+                }
+            - name: MYSQL_USER
+              valueFrom:
+                { secretKeyRef: { name: app-secrets, key: MYSQL_USER } }
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                { secretKeyRef: { name: app-secrets, key: MYSQL_PASSWORD } }
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/mysql
+              # A fresh EBS volume contains "lost+found". MySQL refuses to
+              # initialise a data directory that is not empty, so use a subfolder.
+              subPath: mysql
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          readinessProbe:
+            exec:
+              command: ["mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            failureThreshold: 5
+  # One PersistentVolumeClaim per pod, created from this template. It survives
+  # pod restarts and even `kubectl delete statefulset mysql`.
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi

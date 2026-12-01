@@ -1,0 +1,81 @@
+# storage: keeps video files on an EBS volume.
+# An EBS volume is ReadWriteOnce (one node at a time), so storage runs as a
+# single replica with the Recreate strategy. This is the deliberate limit of
+# the stateful tier, discussed in the report.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: videos-pvc
+  namespace: video-app
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: storage
+  namespace: video-app
+spec:
+  type: ClusterIP
+  selector:
+    app: storage
+  ports:
+    - port: 3000
+      targetPort: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storage
+  namespace: video-app
+spec:
+  replicas: 1
+  # RollingUpdate would start the new pod while the old one still holds the
+  # volume; on another node it could never attach. Recreate stops the old first.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: storage
+  template:
+    metadata:
+      labels:
+        app: storage
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        # A new EBS volume is owned by root. fsGroup makes Kubernetes hand the
+        # volume to group 1000 (the node user), otherwise writes fail with EACCES.
+        fsGroup: 1000
+      containers:
+        - name: storage
+          image: jashanrattanpal/acit3495-storage:v1
+          ports:
+            - containerPort: 3000
+          env:
+            - name: AUTH_URL
+              value: http://auth:3000
+            - name: DATA_DIR
+              value: /data/videos
+          volumeMounts:
+            - name: videos
+              mountPath: /data/videos
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          readinessProbe:
+            httpGet: { path: /health, port: 3000 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: 3000 }
+            initialDelaySeconds: 15
+            periodSeconds: 20
+      volumes:
+        - name: videos
+          persistentVolumeClaim:
+            claimName: videos-pvc
