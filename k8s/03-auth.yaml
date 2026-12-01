@@ -1,0 +1,63 @@
+# auth: stateless (JWT + MySQL), CPU-heavy on login (bcrypt).
+# This is the service the HPA will scale in Part B.
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth
+  namespace: video-app
+spec:
+  type: ClusterIP # internal only: reached as http://auth:3000
+  selector:
+    app: auth
+  ports:
+    - port: 3000
+      targetPort: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth
+  namespace: video-app
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: auth
+  template:
+    metadata:
+      labels:
+        app: auth
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000 # the image's "node" user, as a number so k8s can verify it
+      containers:
+        - name: auth
+          image: jashanrattanpal/acit3495-auth:v1
+          # Skip the image's `prisma db push && ...`: the db-push Job does that once.
+          command: ["node", "dist/index.js"]
+          ports:
+            - containerPort: 3000
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                { secretKeyRef: { name: app-secrets, key: DATABASE_URL } }
+            - name: JWT_SECRET
+              valueFrom:
+                { secretKeyRef: { name: app-secrets, key: JWT_SECRET } }
+          resources:
+            # The HPA's CPU % is measured against this request: it must be set.
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          # Ready = can reach MySQL. Not ready pods get no traffic from the Service.
+          readinessProbe:
+            httpGet: { path: /health, port: 3000 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+          # Alive = process answers on its port. Deliberately NOT /health: a MySQL
+          # outage should make auth "not ready", not get every auth pod restarted.
+          livenessProbe:
+            tcpSocket: { port: 3000 }
+            initialDelaySeconds: 15
+            periodSeconds: 20

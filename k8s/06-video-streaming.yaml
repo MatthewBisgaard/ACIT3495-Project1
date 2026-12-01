@@ -1,0 +1,66 @@
+# video-streaming: public web app for browsing and watching. Stateless.
+apiVersion: v1
+kind: Service
+metadata:
+  name: video-streaming
+  namespace: video-app
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+spec:
+  type: LoadBalancer
+  selector:
+    app: video-streaming
+  ports:
+    - port: 80
+      targetPort: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: video-streaming
+  namespace: video-app
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: video-streaming
+  template:
+    metadata:
+      labels:
+        app: video-streaming
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: video-streaming
+          image: jashanrattanpal/acit3495-video-streaming:v1
+          ports:
+            - containerPort: 3000
+          # This service reads separate DB settings (mysql2), not DATABASE_URL
+          env:
+            - name: DATABASE_HOST
+              value: mysql
+            - name: DATABASE_SCHEMA
+              value: videodb
+            - name: MYSQL_USER
+              valueFrom:
+                { secretKeyRef: { name: app-secrets, key: MYSQL_USER } }
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                { secretKeyRef: { name: app-secrets, key: MYSQL_PASSWORD } }
+            - name: AUTH_URL
+              value: http://auth:3000
+            - name: STORAGE_URL
+              value: http://storage:3000
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          readinessProbe:
+            httpGet: { path: /health, port: 3000 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: 3000 }
+            initialDelaySeconds: 15
+            periodSeconds: 20

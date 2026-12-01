@@ -1,0 +1,6 @@
+# Everything for the app lives in one namespace, so it can be listed,
+# limited and deleted as a unit:  kubectl delete namespace video-app
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: video-app

@@ -1,0 +1,33 @@
+# Creates/updates the tables from auth's schema.prisma, ONCE.
+# In Docker Compose auth ran `prisma db push` on every start. With several
+# auth replicas (and the HPA in Part B) they would all run it at the same
+# moment, so it moves here and the auth pods only start the server.
+# It reuses the auth image, which already contains the Prisma CLI and schema.
+# Re-run after a schema change:
+#   kubectl delete job db-push -n video-app && kubectl apply -f k8s/02-db-push-job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-push
+  namespace: video-app
+spec:
+  # MySQL may still be starting: retry with backoff instead of failing outright
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: db-push
+          image: jashanrattanpal/acit3495-auth:v1
+          command: ["npx", "prisma", "db", "push"]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                { secretKeyRef: { name: app-secrets, key: DATABASE_URL } }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 512Mi }

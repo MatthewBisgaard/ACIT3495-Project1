@@ -1,0 +1,61 @@
+# video_upload: public web app for uploading. Stateless (JWT lives in the
+# browser's cookie), so it can run several replicas behind the load balancer.
+apiVersion: v1
+kind: Service
+metadata:
+  name: video-upload
+  namespace: video-app
+  annotations:
+    # Ask AWS for a public load balancer (some EKS setups default to internal)
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+spec:
+  type: LoadBalancer
+  selector:
+    app: video-upload
+  ports:
+    - port: 80 # public port on the AWS load balancer
+      targetPort: 3000 # container port
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: video-upload
+  namespace: video-app
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: video-upload
+  template:
+    metadata:
+      labels:
+        app: video-upload
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: video-upload
+          image: jashanrattanpal/acit3495-video-upload:v1
+          ports:
+            - containerPort: 3000
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                { secretKeyRef: { name: app-secrets, key: DATABASE_URL } }
+            - name: AUTH_URL
+              value: http://auth:3000
+            - name: STORAGE_URL
+              value: http://storage:3000
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            # Uploads are buffered to disk by Multer, so memory stays low
+            limits: { cpu: 500m, memory: 256Mi }
+          readinessProbe:
+            httpGet: { path: /health, port: 3000 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: 3000 }
+            initialDelaySeconds: 15
+            periodSeconds: 20
