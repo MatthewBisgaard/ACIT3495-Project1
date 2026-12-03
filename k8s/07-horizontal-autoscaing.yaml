@@ -12,14 +12,17 @@ spec:
   minReplicas: 1
   maxReplicas: 5
   metrics:
-  - type: Resource
-    resource:
-      name: cpu
-      target:
-        type: Utilization
-        averageUtilization: 70
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
 ---
-# Autoscaling policy for the auth service based on memory usage
+# Autoscaling policy for the auth service based on CPU usage.
+# Every login runs bcrypt, which is CPU-bound, so CPU is what rises with load.
+# Utilization is measured against the pod's CPU request (100m), so 50% means
+# the HPA adds pods once the average auth pod uses more than 50m.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -30,12 +33,17 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: auth
-  minReplicas: 1
-  maxReplicas: 3
+  minReplicas: 2
+  maxReplicas: 5
   metrics:
-  - type: Resource
-    resource:
-      name: memory
-      target:
-        type: AverageValue
-        averageValue: 500Mi
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 50
+  behavior:
+    # Default is 5 minutes. 2 minutes keeps scale-in observable within one
+    # test run while still ignoring short dips in traffic.
+    scaleDown:
+      stabilizationWindowSeconds: 120
